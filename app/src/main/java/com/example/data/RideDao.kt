@@ -32,4 +32,43 @@ interface RideDao {
 
     @Query("DELETE FROM ride_points WHERE rideId = :rideId")
     suspend fun deletePointsForRide(rideId: Long)
+
+    // Parking Spot DAOs
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertParkingSpot(spot: ParkingSpot): Long
+
+    @Query("SELECT * FROM parking_spots ORDER BY timestamp DESC")
+    fun getAllParkingSpots(): Flow<List<ParkingSpot>>
+
+    @Query("DELETE FROM parking_spots WHERE id = :id")
+    suspend fun deleteParkingSpot(id: Long)
+
+    @Query("DELETE FROM parking_spots WHERE id NOT IN (SELECT id FROM parking_spots ORDER BY timestamp DESC LIMIT 10)")
+    suspend fun trimParkingSpots()
+
+    // Service Item DAOs
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertServiceItem(item: ServiceItem): Long
+
+    @Update
+    suspend fun updateServiceItem(item: ServiceItem)
+
+    @Query("SELECT * FROM service_items")
+    fun getAllServiceItems(): Flow<List<ServiceItem>>
+
+    @Query("DELETE FROM service_items WHERE id = :id")
+    suspend fun deleteServiceItem(id: Long)
+
+    // Fuel Entry DAOs
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertFuelEntry(entry: FuelEntry): Long
+
+    @Update
+    suspend fun updateFuelEntry(entry: FuelEntry)
+
+    @Query("SELECT * FROM fuel_entries ORDER BY dateTime DESC")
+    fun getAllFuelEntries(): Flow<List<FuelEntry>>
+
+    @Query("DELETE FROM fuel_entries WHERE id = :id")
+    suspend fun deleteFuelEntry(id: Long)
 }

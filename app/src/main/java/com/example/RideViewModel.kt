@@ -62,6 +62,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
             rideService = localBinder.getService()
             _isServiceBound.value = true
             observeServiceState()
+            rideService?.startLocationUpdates()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -70,10 +71,19 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    init {
-        val intent = Intent(application, RideService::class.java)
-        application.startForegroundService(intent)
-        application.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+    fun initService(context: Context) {
+        if (_isServiceBound.value) return
+        try {
+            val intent = Intent(context, RideService::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        } catch (e: Exception) {
+            // ignore if permissions not ready
+        }
     }
 
     private fun observeServiceState() {
@@ -92,6 +102,7 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startManualRide() {
+        initService(getApplication())
         rideService?.startRide("MANUAL")
     }
 

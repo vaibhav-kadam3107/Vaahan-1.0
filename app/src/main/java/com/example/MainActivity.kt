@@ -17,8 +17,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bluetooth
-import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.*
@@ -43,13 +43,13 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val rideViewModel: RideViewModel = viewModel()
                 val connectViewModel: ConnectViewModel = viewModel()
+                val garageViewModel: GarageViewModel = viewModel()
                 val rides by rideViewModel.rides.collectAsState()
 
-                var selectedNavTab by remember { mutableStateOf(0) }
+                var selectedNavTab by remember { mutableIntStateOf(0) }
                 var bikeScreen by remember { mutableStateOf<BikeNavScreen>(BikeNavScreen.Scan) }
                 var selectedHistoryRideId by remember { mutableStateOf<Long?>(null) }
 
-                // Permissions launcher
                 val permissionsToRequest = mutableListOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -62,13 +62,22 @@ class MainActivity : ComponentActivity() {
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
-                ) { _ ->
-                    rideViewModel.startLocationUpdates()
+                ) { results ->
+                    val fineLoc = results[Manifest.permission.ACCESS_FINE_LOCATION] == true
+                    val coarseLoc = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                    if (fineLoc || coarseLoc) {
+                        rideViewModel.initService(context)
+                    }
                 }
 
                 LaunchedEffect(Unit) {
-                    permissionLauncher.launch(permissionsToRequest.toTypedArray())
-                    rideViewModel.startLocationUpdates()
+                    val fineGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    val coarseGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                    if (fineGranted || coarseGranted) {
+                        rideViewModel.initService(context)
+                    } else {
+                        permissionLauncher.launch(permissionsToRequest.toTypedArray())
+                    }
 
                     val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
                     val adapter = bluetoothManager.adapter
@@ -80,7 +89,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Observe connection state in ConnectViewModel and feed into RideViewModel
                 val connectionState by connectViewModel.connectionState.collectAsState()
                 LaunchedEffect(connectionState) {
                     val isConnected = connectionState == com.example.ble.ConnectionState.CONNECTED ||
@@ -110,11 +118,20 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                             NavigationBarItem(
-                                icon = { Icon(Icons.Default.DirectionsBike, contentDescription = null) },
+                                icon = { Icon(Icons.AutoMirrored.Filled.DirectionsBike, contentDescription = null) },
                                 label = { Text("Bike") },
                                 selected = selectedNavTab == 2,
                                 onClick = {
                                     selectedNavTab = 2
+                                    selectedHistoryRideId = null
+                                }
+                            )
+                            NavigationBarItem(
+                                icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                                label = { Text("Garage") },
+                                selected = selectedNavTab == 3,
+                                onClick = {
+                                    selectedNavTab = 3
                                     selectedHistoryRideId = null
                                 }
                             )
@@ -169,6 +186,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+                            3 -> GarageScreen(viewModel = garageViewModel)
                         }
                     }
                 }
