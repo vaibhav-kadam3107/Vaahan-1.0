@@ -1,5 +1,13 @@
 package com.example.ble
 
+/** From docs/protocol/SAB_PROTOCOL.md §1.1 (Handlebar Link project). */
+const val VEHICLE_INFO_SERVICE_UUID = "4d87b1ea-528b-4798-b002-e2e1442a2e86"
+const val METER_NAME_PREFIX = "HONDA BTU"
+
+/** The meter advertises "HONDA BTU 2040" followed by NUL bytes; cut at first non-printable char. */
+fun cleanAdvertisedName(raw: String?): String? =
+    raw?.takeWhile { it.code >= 32 }?.trim()
+
 data class ScannedDevice(
     val name: String?,
     val mac: String,
@@ -10,6 +18,11 @@ data class ScannedDevice(
     val rawBytes: ByteArray,
     val isLikelyBike: Boolean = false
 ) {
+    /** Strong match: documented meter name prefix or documented Vehicle Information Service UUID. */
+    val isDocumentedMeter: Boolean
+        get() = name?.startsWith(METER_NAME_PREFIX, ignoreCase = true) == true ||
+            serviceUuids.any { it.equals(VEHICLE_INFO_SERVICE_UUID, ignoreCase = true) }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false

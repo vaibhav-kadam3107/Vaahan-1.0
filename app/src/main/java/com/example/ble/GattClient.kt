@@ -70,6 +70,7 @@ class GattClient(private val context: Context) {
 
     private var readQueue: Queue<BluetoothGattCharacteristic> = LinkedList()
     private var currentReadingCharacteristic: BluetoothGattCharacteristic? = null
+    private var discoveryStarted = false
 
     private val bondReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -114,6 +115,10 @@ class GattClient(private val context: Context) {
     }
 
     fun connect(device: BluetoothDevice) {
+        // Never leave an old GATT object open (leaks a connection slot, causes status 133 later).
+        try { bluetoothGatt?.close() } catch (e: Exception) {}
+        bluetoothGatt = null
+        discoveryStarted = false
         targetDevice = device
         _bondState.value = device.bondState
         log("Connecting to device: ${device.address} (Bond state: ${device.bondState})")
@@ -172,7 +177,7 @@ class GattClient(private val context: Context) {
     }
 
     fun reread() {
-        if (_connectionState.value == ConnectionState.CONNECTED || _connectionState.value == ConnectionState.READING) {
+        if (_connectionState.value == ConnectionState.CONNECTED) { // never while a read is in flight
             startReadingCharacteristics()
         }
     }
@@ -190,23 +195,19 @@ class GattClient(private val context: Context) {
                     handler.post {
                         try {
                             log("Requesting MTU 247...")
-                            gatt.requestMtu(247)
+                            if (!gatt.requestMtu(247)) {
+                                log("requestMtu returned false, continuing to discovery")
+                                startDiscovery(gatt)
+                            }
                         } catch (e: Exception) {
                             log("Request MTU exception: ${e.localizedMessage}")
+                            startDiscovery(gatt)
                         }
                     }
+                    // Fallback: if onMtuChanged never arrives, discover anyway after 1.5 s.
                     scope.launch {
-                        delay(50)
-                        _connectionState.value = ConnectionState.DISCOVERING
-                        log("Discovering services...")
-                        discoveryTimeoutJob = scope.launch {
-                            delay(20000)
-                            if (_connectionState.value == ConnectionState.DISCOVERING) {
-                                log("Service discovery timed out")
-                                setError("Service discovery timeout.")
-                            }
-                        }
-                        gatt.discoverServices()
+                        delay(1500)
+                        startDiscovery(gatt)
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     log("Disconnected from GATT server.")
@@ -230,18 +231,28 @@ class GattClient(private val context: Context) {
             } else {
                 log("MTU change failed with status $status, continuing...")
             }
+            scope.launch {
+                delay(50)
+                startDiscovery(gatt)
+            }
+        }
+
+        override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
+            if (status == BluetoothGatt.GATT_SUCCESS) _rssi.value = rssi
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            discoveryTimeoutJob?.cancel()
-            if (status == BluetoothGatt.GATT_SUCCESS) {
-                val services = gatt.services ?: emptyList()
-                log("Services discovered successfully: ${services.size} services found.")
-                _discoveredServices.value = services
-                startReadingCharacteristics()
-            } else {
-                log("Service discovery failed with status $status")
-                setError("Service discovery failed with status $status.")
+            handler.post {
+                discoveryTimeoutJob?.cancel()
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    val services = gatt.services ?: emptyList()
+                    log("Services discovered successfully: ${services.size} services found.")
+                    _discoveredServices.value = services
+                    startReadingCharacteristics()
+                } else {
+                    log("Service discovery failed with status $status")
+                    setError("Service discovery failed with status $status.")
+                }
             }
         }
 
@@ -250,7 +261,8 @@ class GattClient(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
-            handleCharacteristicReadResult(characteristic, status, characteristic.value)
+            val v = characteristic.value // capture now; deprecated callback shares the buffer
+            handler.post { handleCharacteristicReadResult(characteristic, status, v) }
         }
 
         override fun onCharacteristicRead(
@@ -259,7 +271,27 @@ class GattClient(private val context: Context) {
             value: ByteArray,
             status: Int
         ) {
-            handleCharacteristicReadResult(characteristic, status, value)
+            handler.post { handleCharacteristicReadResult(characteristic, status, value) }
+        }
+    }
+
+    /** Runs once per connection: after the MTU exchange (or its fallback timer). */
+    private fun startDiscovery(gatt: BluetoothGatt) {
+        if (discoveryStarted || bluetoothGatt == null) return
+        discoveryStarted = true
+        _connectionState.value = ConnectionState.DISCOVERING
+        log("Discovering services...")
+        discoveryTimeoutJob = scope.launch {
+            delay(20000)
+            if (_connectionState.value == ConnectionState.DISCOVERING) {
+                log("Service discovery timed out")
+                setError("Service discovery timeout.")
+            }
+        }
+        if (!gatt.discoverServices()) {
+            discoveryTimeoutJob?.cancel()
+            log("discoverServices() returned false")
+            setError("Could not start service discovery.")
         }
     }
 
@@ -491,6 +523,7 @@ class GattClient(private val context: Context) {
         val entry = LogEntry(timestamp = time, message = message)
         val current = _logs.value.toMutableList()
         current.add(entry)
+        if (current.size > 1000) current.subList(0, current.size - 1000).clear()
         _logs.value = current
         Log.d("GattClient", message)
     }

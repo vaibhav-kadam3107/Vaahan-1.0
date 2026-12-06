@@ -3,6 +3,7 @@ package com.example.ble
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
@@ -11,12 +12,15 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 @SuppressLint("MissingPermission")
 class BleScanner(context: Context) {
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager.adapter
-    private val scanner = bluetoothAdapter?.bluetoothLeScanner
+    // Fetched on every use: it is null while Bluetooth is off and valid once it is turned on.
+    private val scanner: BluetoothLeScanner?
+        get() = bluetoothAdapter?.takeIf { it.isEnabled }?.bluetoothLeScanner
 
     private val _devices = MutableStateFlow<Map<String, ScannedDevice>>(emptyMap())
     val devices: StateFlow<Map<String, ScannedDevice>> = _devices.asStateFlow()
@@ -31,7 +35,9 @@ class BleScanner(context: Context) {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             val device = result.device
             val mac = device.address ?: "UNKNOWN"
-            val name = try { device.name } catch (e: SecurityException) { null }
+            val name = cleanAdvertisedName(
+                result.scanRecord?.deviceName ?: try { device.name } catch (e: SecurityException) { null }
+            )
             val rssi = result.rssi
             val isConnectable = result.isConnectable
 
@@ -60,9 +66,7 @@ class BleScanner(context: Context) {
                 rawBytes = rawBytes
             )
 
-            val currentMap = _devices.value.toMutableMap()
-            currentMap[mac] = scannedDevice
-            _devices.value = currentMap
+            _devices.update { it + (mac to scannedDevice) }
         }
 
         override fun onBatchScanResults(results: MutableList<ScanResult>) {
@@ -86,8 +90,9 @@ class BleScanner(context: Context) {
     }
 
     fun startScan(): Boolean {
-        if (scanner == null) {
-            _scanError.value = "Bluetooth is disabled or BLE not supported."
+        val s = scanner
+        if (s == null) {
+            _scanError.value = "Bluetooth is off or BLE is not supported. Turn Bluetooth on and try again."
             return false
         }
         if (_isScanning.value) return true
@@ -100,7 +105,7 @@ class BleScanner(context: Context) {
             .build()
 
         try {
-            scanner.startScan(null, settings, scanCallback)
+            s.startScan(null, settings, scanCallback)
             _isScanning.value = true
             return true
         } catch (e: SecurityException) {
