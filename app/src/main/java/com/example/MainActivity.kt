@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
@@ -9,11 +10,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,13 +29,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ScanViewModel.ScanViewModel
 import com.example.ble.ScannedDevice
+import com.example.ble.Uuids
 import com.example.ble.toHex
+import com.example.ui.ConnectedScreen
 import com.example.ui.theme.MyApplicationTheme
+
+sealed class AppScreen {
+    object Scan : AppScreen()
+    data class Connected(val device: BluetoothDevice, val scannedDevice: ScannedDevice) : AppScreen()
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,8 +49,39 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {
-                Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
-                    ScanScreen(modifier = Modifier.padding(innerPadding))
+                var currentScreen by remember { mutableStateOf<AppScreen>(AppScreen.Scan) }
+                val connectViewModel: ConnectViewModel = viewModel()
+
+                when (val screen = currentScreen) {
+                    is AppScreen.Scan -> {
+                        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+                            ScanScreen(
+                                modifier = Modifier.padding(innerPadding),
+                                onDeviceSelected = { scannedDev ->
+                                    val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+                                    val btAdapter = bluetoothManager.adapter
+                                    val btDevice = btAdapter?.getRemoteDevice(scannedDev.mac)
+                                    if (btDevice != null) {
+                                        currentScreen = AppScreen.Connected(btDevice, scannedDev)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    is AppScreen.Connected -> {
+                        BackHandler {
+                            connectViewModel.disconnect()
+                            currentScreen = AppScreen.Scan
+                        }
+                        ConnectedScreen(
+                            device = screen.device,
+                            viewModel = connectViewModel,
+                            onBack = {
+                                connectViewModel.disconnect()
+                                currentScreen = AppScreen.Scan
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -52,7 +90,11 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewModel()) {
+fun ScanScreen(
+    modifier: Modifier = Modifier,
+    viewModel: ScanViewModel = viewModel(),
+    onDeviceSelected: (ScannedDevice) -> Unit
+) {
     val context = LocalContext.current
     val isScanning by viewModel.isScanning.collectAsState()
     val scanError by viewModel.scanError.collectAsState()
@@ -72,9 +114,7 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
 
     val enableBtLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
-    ) { _ ->
-        // Check Bluetooth status after return
-    }
+    ) { _ -> }
 
     LaunchedEffect(Unit) {
         if (!hasPermissions) {
@@ -85,7 +125,6 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
             permissionLauncher.launch(permissionsToRequest.toTypedArray())
         }
 
-        // Check if Bluetooth is enabled
         val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         val adapter = bluetoothManager.adapter
         if (adapter != null && !adapter.isEnabled) {
@@ -99,20 +138,18 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        // Title & Header
         Text(
-            text = "CB350 Link - Milestone 1",
+            text = "CB350 Link - Milestone 2",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Unfiltered BLE Scanner for Honda CB350RS Instrument Cluster",
+            text = "Tap a Honda Meter card to connect and read GATT services",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Scan control & limits note
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -121,11 +158,12 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
             Button(
                 onClick = {
                     if (!hasPermissions) {
-                        val permissionsToRequest = mutableListOf(
-                            Manifest.permission.BLUETOOTH_SCAN,
-                            Manifest.permission.BLUETOOTH_CONNECT
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.BLUETOOTH_SCAN,
+                                Manifest.permission.BLUETOOTH_CONNECT
+                            )
                         )
-                        permissionLauncher.launch(permissionsToRequest.toTypedArray())
                     } else {
                         viewModel.toggleScan()
                     }
@@ -175,7 +213,6 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Filters & Hints
         OutlinedTextField(
             value = nameHints,
             onValueChange = { viewModel.updateNameHints(it) },
@@ -202,7 +239,6 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
         Divider()
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Device List
         if (devices.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -224,7 +260,7 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(devices, key = { it.mac }) { device ->
-                    DeviceCard(device = device)
+                    DeviceCard(device = device, onClick = { onDeviceSelected(device) })
                 }
             }
         }
@@ -232,11 +268,15 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
 }
 
 @Composable
-fun DeviceCard(device: ScannedDevice) {
+fun DeviceCard(device: ScannedDevice, onClick: () -> Unit) {
+    val isHondaMeter = (device.name?.startsWith("HONDA BTU", ignoreCase = true) == true) ||
+            device.serviceUuids.any { it.equals(Uuids.SERVICE_VEHICLE_INFO.toString(), ignoreCase = true) }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
         colors = CardDefaults.cardColors(
-            containerColor = if (device.isLikelyBike)
+            containerColor = if (isHondaMeter || device.isLikelyBike)
                 MaterialTheme.colorScheme.primaryContainer
             else
                 MaterialTheme.colorScheme.surfaceVariant
@@ -255,11 +295,15 @@ fun DeviceCard(device: ScannedDevice) {
                     text = device.name?.takeIf { it.isNotBlank() } ?: "(no name)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (device.isLikelyBike) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isHondaMeter || device.isLikelyBike) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (device.isLikelyBike) {
+                if (isHondaMeter) {
                     Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                        Text(text = "Likely Bike", color = MaterialTheme.colorScheme.onPrimary)
+                        Text(text = "HONDA METER", color = MaterialTheme.colorScheme.onPrimary)
+                    }
+                } else if (device.isLikelyBike) {
+                    Badge(containerColor = MaterialTheme.colorScheme.secondary) {
+                        Text(text = "Likely Bike", color = MaterialTheme.colorScheme.onSecondary)
                     }
                 }
             }
