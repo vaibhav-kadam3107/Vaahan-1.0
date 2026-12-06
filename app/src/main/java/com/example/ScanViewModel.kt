@@ -1,4 +1,4 @@
-package com.example.ScanViewModel
+package com.example
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
@@ -30,7 +30,7 @@ class ScanViewModel(application: Application) : AndroidViewModel(application) {
 
         val processed = deviceMap.values.map { device ->
             val deviceName = device.name?.lowercase() ?: ""
-            val isLikely = hints.any { hint ->
+            val isLikely = device.isDocumentedMeter || hints.any { hint ->
                 deviceName.contains(hint) || device.serviceUuids.any { uuid -> uuid.lowercase().contains(hint) }
             }
             device.copy(isLikelyBike = isLikely)

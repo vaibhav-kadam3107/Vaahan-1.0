@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ScanViewModel.ScanViewModel
 import com.example.ble.ScannedDevice
 import com.example.ble.toHex
 import com.example.ui.theme.MyApplicationTheme
@@ -76,21 +75,19 @@ fun ScanScreen(modifier: Modifier = Modifier, viewModel: ScanViewModel = viewMod
         // Check Bluetooth status after return
     }
 
-    LaunchedEffect(Unit) {
+    // Step 1: runtime permissions. Step 2 (only once granted): ask to enable Bluetooth,
+    // because ACTION_REQUEST_ENABLE needs BLUETOOTH_CONNECT on Android 12+.
+    LaunchedEffect(hasPermissions) {
         if (!hasPermissions) {
-            val permissionsToRequest = mutableListOf(
-                Manifest.permission.BLUETOOTH_SCAN,
-                Manifest.permission.BLUETOOTH_CONNECT
+            permissionLauncher.launch(
+                arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
             )
-            permissionLauncher.launch(permissionsToRequest.toTypedArray())
+            return@LaunchedEffect
         }
-
-        // Check if Bluetooth is enabled
         val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         val adapter = bluetoothManager.adapter
         if (adapter != null && !adapter.isEnabled) {
-            val enableIntent = Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
-            enableBtLauncher.launch(enableIntent)
+            enableBtLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
         }
     }
 
@@ -259,7 +256,7 @@ fun DeviceCard(device: ScannedDevice) {
                 )
                 if (device.isLikelyBike) {
                     Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                        Text(text = "Likely Bike", color = MaterialTheme.colorScheme.onPrimary)
+                        Text(text = if (device.isDocumentedMeter) "Honda meter" else "Likely Bike", color = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
             }
