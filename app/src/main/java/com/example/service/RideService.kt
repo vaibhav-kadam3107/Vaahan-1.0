@@ -1,0 +1,352 @@
+package com.example.service
+
+import android.annotation.SuppressLint
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.location.Location
+import android.os.Binder
+import android.os.Build
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import com.example.MainActivity
+import com.example.data.RideEntity
+import com.example.data.RidePointEntity
+import com.example.data.RideRepository
+import com.google.android.gms.location.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+@SuppressLint("MissingPermission")
+class RideService : Service() {
+    private val binder = LocalBinder()
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private lateinit var repository: RideRepository
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
+    private lateinit var locationCallback: LocationCallback
+
+    private val rideTracker = RideTracker()
+
+    private val _isRideActive = MutableStateFlow(false)
+    val isRideActive: StateFlow<Boolean> = _isRideActive.asStateFlow()
+
+    private val _currentSpeed = MutableStateFlow(0f)
+    val currentSpeed: StateFlow<Float> = _currentSpeed.asStateFlow()
+
+    private val _distanceMeters = MutableStateFlow(0.0)
+    val distanceMeters: StateFlow<Double> = _distanceMeters.asStateFlow()
+
+    private val _movingSeconds = MutableStateFlow(0L)
+    val movingSeconds: StateFlow<Long> = _movingSeconds.asStateFlow()
+
+    private val _stoppedSeconds = MutableStateFlow(0L)
+    val stoppedSeconds: StateFlow<Long> = _stoppedSeconds.asStateFlow()
+
+    private val _maxSpeedKmh = MutableStateFlow(0f)
+    val maxSpeedKmh: StateFlow<Float> = _maxSpeedKmh.asStateFlow()
+
+    private val _gpsAccuracy = MutableStateFlow(999f)
+    val gpsAccuracy: StateFlow<Float> = _gpsAccuracy.asStateFlow()
+
+    private val _isBikeConnected = MutableStateFlow(false)
+    val isBikeConnected: StateFlow<Boolean> = _isBikeConnected.asStateFlow()
+
+    private val _graceCountdown = MutableStateFlow<Int?>(null)
+    val graceCountdown: StateFlow<Int?> = _graceCountdown.asStateFlow()
+
+    private var currentRideId: Long? = null
+    private var rideStartTime: Long = 0L
+    private var startedByManualOrAuto = "MANUAL"
+
+    private var disconnectionTime: Long? = null
+    private var graceJob: Job? = null
+    private var saveJob: Job? = null
+    private var pointSampleJob: Job? = null
+
+    private var lastLocation: Location? = null
+
+    inner class LocalBinder : Binder() {
+        fun getService(): RideService = this@RideService
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onCreate() {
+        super.onCreate()
+        repository = RideRepository(applicationContext)
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        setupLocationCallback()
+        startForegroundNotification("Ride Service Initialized")
+    }
+
+    private fun setupLocationCallback() {
+        locationCallback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                lastLocation = loc
+                val accuracy = loc.accuracy
+                _gpsAccuracy.value = accuracy
+
+                if (accuracy > 25f) return
+
+                val speedKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f
+                val point = LocationPoint(
+                    lat = loc.latitude,
+                    lon = loc.longitude,
+                    speedKmh = speedKmh,
+                    accuracy = accuracy,
+                    time = loc.time
+                )
+
+                val accepted = rideTracker.processLocation(point)
+                if (accepted) {
+                    _currentSpeed.value = rideTracker.currentSpeedKmh
+                    _distanceMeters.value = rideTracker.distanceMeters
+                    _movingSeconds.value = rideTracker.movingSeconds
+                    _stoppedSeconds.value = rideTracker.stoppedSeconds
+                    _maxSpeedKmh.value = rideTracker.maxSpeedKmh
+
+                    if (!_isRideActive.value && _isBikeConnected.value && accuracy <= 25f) {
+                        startRide("AUTO")
+                    }
+                }
+            }
+        }
+    }
+
+    private val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L).apply {
+        setMinUpdateIntervalMillis(1000L)
+        setMaxUpdateDelayMillis(2000L)
+    }.build()
+
+    @SuppressLint("MissingPermission")
+    fun startLocationUpdates() {
+        try {
+            fusedLocationClient.requestLocationUpdates(locationRequest, locationCallback, Looper.getMainLooper())
+        } catch (e: Exception) {}
+    }
+
+    fun stopLocationUpdates() {
+        try {
+            fusedLocationClient.removeLocationUpdates(locationCallback)
+        } catch (e: Exception) {}
+    }
+
+    fun updateBikeConnectionState(connected: Boolean) {
+        val wasConnected = _isBikeConnected.value
+        _isBikeConnected.value = connected
+
+        if (connected) {
+            disconnectionTime = null
+            graceJob?.cancel()
+            _graceCountdown.value = null
+
+            if (!_isRideActive.value) {
+                val acc = _gpsAccuracy.value
+                if (acc <= 25f && lastLocation != null) {
+                    startRide("AUTO")
+                }
+            }
+        } else {
+            if (wasConnected && _isRideActive.value) {
+                disconnectionTime = System.currentTimeMillis()
+                startGracePeriodTimer()
+            }
+        }
+    }
+
+    private fun startGracePeriodTimer() {
+        graceJob?.cancel()
+        graceJob = serviceScope.launch {
+            val graceDurationMs = 120000L
+            while (isActive) {
+                val discTime = disconnectionTime ?: break
+                val elapsed = System.currentTimeMillis() - discTime
+                val remaining = maxOf(0L, (graceDurationMs - elapsed) / 1000L).toInt()
+                _graceCountdown.value = remaining
+
+                if (remaining <= 0) {
+                    stopRide()
+                    break
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    fun startRide(startedBy: String) {
+        if (_isRideActive.value) return
+        rideTracker.reset()
+        rideStartTime = System.currentTimeMillis()
+        startedByManualOrAuto = startedBy
+
+        serviceScope.launch {
+            val ride = RideEntity(
+                startTime = rideStartTime,
+                endTime = null,
+                distanceMeters = 0.0,
+                movingSeconds = 0L,
+                stoppedSeconds = 0L,
+                maxSpeedKmh = 0f,
+                avgMovingSpeedKmh = 0f,
+                startedBy = startedBy
+            )
+            currentRideId = repository.insertRide(ride)
+            _isRideActive.value = true
+
+            startPeriodicSaving()
+            startPointSampling()
+        }
+    }
+
+    fun stopRide() {
+        if (!_isRideActive.value) return
+        _isRideActive.value = false
+        graceJob?.cancel()
+        saveJob?.cancel()
+        pointSampleJob?.cancel()
+        _graceCountdown.value = null
+
+        val endTime = System.currentTimeMillis()
+        val dist = rideTracker.distanceMeters
+        val moving = rideTracker.movingSeconds
+
+        serviceScope.launch {
+            val rId = currentRideId
+            if (rId != null) {
+                if (dist < 100.0 && moving < 60L) {
+                    repository.deleteRide(rId)
+                } else {
+                    val ride = repository.getRideById(rId)
+                    if (ride != null) {
+                        val updated = ride.copy(
+                            endTime = endTime,
+                            distanceMeters = dist,
+                            movingSeconds = moving,
+                            stoppedSeconds = rideTracker.stoppedSeconds,
+                            maxSpeedKmh = rideTracker.maxSpeedKmh,
+                            avgMovingSpeedKmh = rideTracker.avgMovingSpeedKmh
+                        )
+                        repository.updateRide(updated)
+                    }
+                }
+            }
+            currentRideId = null
+            updateOngoingNotification("Ride finished. Distance: ${String.format("%.1f", dist / 1000.0)} km")
+        }
+    }
+
+    private fun startPeriodicSaving() {
+        saveJob?.cancel()
+        saveJob = serviceScope.launch {
+            while (isActive && _isRideActive.value) {
+                delay(10000L)
+                val rId = currentRideId
+                if (rId != null) {
+                    val ride = repository.getRideById(rId)
+                    if (ride != null) {
+                        val updated = ride.copy(
+                            distanceMeters = rideTracker.distanceMeters,
+                            movingSeconds = rideTracker.movingSeconds,
+                            stoppedSeconds = rideTracker.stoppedSeconds,
+                            maxSpeedKmh = rideTracker.maxSpeedKmh,
+                            avgMovingSpeedKmh = rideTracker.avgMovingSpeedKmh
+                        )
+                        repository.updateRide(updated)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startPointSampling() {
+        pointSampleJob?.cancel()
+        pointSampleJob = serviceScope.launch {
+            while (isActive && _isRideActive.value) {
+                delay(5000L)
+                val loc = lastLocation
+                val rId = currentRideId
+                if (loc != null && rId != null) {
+                    val point = RidePointEntity(
+                        rideId = rId,
+                        time = System.currentTimeMillis(),
+                        lat = loc.latitude,
+                        lon = loc.longitude,
+                        speedKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
+                        accuracy = loc.accuracy
+                    )
+                    repository.insertPoint(point)
+                }
+            }
+        }
+    }
+
+    private fun startForegroundNotification(text: String) {
+        val channelId = "ride_service_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "Ride Tracking Service",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+
+        val intent = Intent(this, MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val stopIntent = Intent(this, RideService::class.java).apply { action = "ACTION_STOP_RIDE" }
+        val stopPendingIntent = PendingIntent.getService(
+            this, 1, stopIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("CB350 Link Ride")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setContentIntent(pendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Ride", stopPendingIntent)
+            .setOngoing(true)
+            .build()
+
+        val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        } else {
+            0
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(1001, notification, serviceType)
+        } else {
+            startForeground(1001, notification)
+        }
+    }
+
+    private fun updateOngoingNotification(text: String) {
+        startForegroundNotification(text)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "ACTION_STOP_RIDE") {
+            stopRide()
+            stopSelf()
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        stopLocationUpdates()
+        serviceScope.cancel()
+    }
+}
