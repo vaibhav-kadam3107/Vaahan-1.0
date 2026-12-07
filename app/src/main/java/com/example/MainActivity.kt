@@ -25,6 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.*
@@ -97,44 +98,62 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
+                    containerColor = com.example.ui.theme.ObsidianBlack,
                     bottomBar = {
-                        NavigationBar {
-                            NavigationBarItem(
-                                icon = { Icon(Icons.Default.Speed, contentDescription = null) },
-                                label = { Text("Ride") },
-                                selected = selectedNavTab == 0 && selectedHistoryRideId == null,
-                                onClick = {
-                                    selectedNavTab = 0
-                                    selectedHistoryRideId = null
-                                }
-                            )
-                            NavigationBarItem(
-                                icon = { Icon(Icons.Default.History, contentDescription = null) },
-                                label = { Text("History") },
-                                selected = selectedNavTab == 1,
-                                onClick = {
-                                    selectedNavTab = 1
-                                    selectedHistoryRideId = null
-                                }
-                            )
-                            NavigationBarItem(
-                                icon = { Icon(Icons.AutoMirrored.Filled.DirectionsBike, contentDescription = null) },
-                                label = { Text("Bike") },
-                                selected = selectedNavTab == 2,
-                                onClick = {
-                                    selectedNavTab = 2
-                                    selectedHistoryRideId = null
-                                }
-                            )
-                            NavigationBarItem(
-                                icon = { Icon(Icons.Default.Build, contentDescription = null) },
-                                label = { Text("Garage") },
-                                selected = selectedNavTab == 3,
-                                onClick = {
-                                    selectedNavTab = 3
-                                    selectedHistoryRideId = null
-                                }
-                            )
+                        Column {
+                            HorizontalDivider(color = com.example.ui.theme.ChromeBorder, thickness = 1.dp)
+                            NavigationBar(
+                                containerColor = com.example.ui.theme.AsphaltSurface,
+                                tonalElevation = 0.dp
+                            ) {
+                                val navColors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = com.example.ui.theme.WarmIvory,
+                                    selectedTextColor = com.example.ui.theme.IndicatorAmber,
+                                    indicatorColor = com.example.ui.theme.CrimsonContainer,
+                                    unselectedIconColor = com.example.ui.theme.MutedSteel,
+                                    unselectedTextColor = com.example.ui.theme.MutedSteel
+                                )
+                                NavigationBarItem(
+                                    icon = { Icon(Icons.Default.Speed, contentDescription = null) },
+                                    label = { Text("Ride") },
+                                    selected = selectedNavTab == 0 && selectedHistoryRideId == null,
+                                    colors = navColors,
+                                    onClick = {
+                                        selectedNavTab = 0
+                                        selectedHistoryRideId = null
+                                    }
+                                )
+                                NavigationBarItem(
+                                    icon = { Icon(Icons.Default.History, contentDescription = null) },
+                                    label = { Text("History") },
+                                    selected = selectedNavTab == 1,
+                                    colors = navColors,
+                                    onClick = {
+                                        selectedNavTab = 1
+                                        selectedHistoryRideId = null
+                                    }
+                                )
+                                NavigationBarItem(
+                                    icon = { Icon(Icons.AutoMirrored.Filled.DirectionsBike, contentDescription = null) },
+                                    label = { Text("Bike") },
+                                    selected = selectedNavTab == 2,
+                                    colors = navColors,
+                                    onClick = {
+                                        selectedNavTab = 2
+                                        selectedHistoryRideId = null
+                                    }
+                                )
+                                NavigationBarItem(
+                                    icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                                    label = { Text("Garage") },
+                                    selected = selectedNavTab == 3,
+                                    colors = navColors,
+                                    onClick = {
+                                        selectedNavTab = 3
+                                        selectedHistoryRideId = null
+                                    }
+                                )
+                            }
                         }
                     }
                 ) { innerPadding ->

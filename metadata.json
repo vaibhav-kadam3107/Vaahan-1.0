@@ -1,5 +1,5 @@
 {
-  "name": "CB350 Link",
+  "name": "Vaahan",
   "description": "BLE scanner and companion tool for Honda CB350RS motorcycle instrument cluster",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

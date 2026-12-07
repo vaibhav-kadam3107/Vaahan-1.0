@@ -5,3 +5,9 @@ plugins {
   alias(libs.plugins.google.devtools.ksp) apply false
   alias(libs.plugins.secrets) apply false
 }
+
+allprojects {
+  val customBuildDir = file("${System.getProperty("user.home")}/.android-builds/CB350Link/${project.name}")
+  layout.buildDirectory.set(customBuildDir)
+}
+

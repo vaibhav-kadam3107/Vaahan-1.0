@@ -37,6 +37,7 @@ class RideService : Service() {
     private lateinit var locationCallback: LocationCallback
 
     private val rideTracker = RideTracker()
+    private val parkingTracker = DisconnectParkingTracker()
 
     private val _isRideActive = MutableStateFlow(false)
     val isRideActive: StateFlow<Boolean> = _isRideActive.asStateFlow()
@@ -69,7 +70,6 @@ class RideService : Service() {
     private var rideStartTime: Long = 0L
     private var startedByManualOrAuto = "MANUAL"
 
-    private var disconnectionTime: Long? = null
     private var graceJob: Job? = null
     private var saveJob: Job? = null
     private var pointSampleJob: Job? = null
@@ -77,6 +77,14 @@ class RideService : Service() {
     private var lastLocation: Location? = null
     private var lastAcceptedLocation: Location? = null
     private var locationUpdatesOn = false
+
+    private fun Location.toLocationPoint(): LocationPoint = LocationPoint(
+        lat = latitude,
+        lon = longitude,
+        speedKmh = if (hasSpeed()) speed * 3.6f else 0f,
+        accuracy = accuracy,
+        time = time
+    )
 
     inner class LocalBinder : Binder() {
         fun getService(): RideService = this@RideService
@@ -112,13 +120,15 @@ class RideService : Service() {
                     return
                 }
 
-                val point = LocationPoint(
-                    lat = loc.latitude,
-                    lon = loc.longitude,
-                    speedKmh = speedKmh,
-                    accuracy = accuracy,
-                    time = loc.time
-                )
+                val point = loc.toLocationPoint()
+
+                // While waiting 1 min after Bluetooth disconnect, freeze ride telemetry and parking snapshot
+                // so walking away from the bike doesn't shift the parking spot or add walking distance.
+                if (parkingTracker.isPendingDisconnect) {
+                    parkingTracker.onFallbackLocationDuringGrace(point)
+                    return
+                }
+
                 if (rideTracker.processLocation(point)) {
                     lastAcceptedLocation = loc
                     _currentSpeed.value = rideTracker.currentSpeedKmh
@@ -159,16 +169,33 @@ class RideService : Service() {
 
         if (connected) {
             startLocationUpdates() // GPS only runs while the bike is connected or a ride is active
-            disconnectionTime = null
+            parkingTracker.onReconnected()
             graceJob?.cancel()
             _graceCountdown.value = null
 
-            if (!_isRideActive.value && _gpsAccuracy.value <= 25f && lastLocation != null) {
+            if (_isRideActive.value) {
+                updateOngoingNotification("Ride active — bike linked")
+            } else if (_gpsAccuracy.value <= 25f && lastLocation != null) {
                 startRide("AUTO")
             }
         } else {
             if (wasConnected && _isRideActive.value) {
-                disconnectionTime = System.currentTimeMillis()
+                val now = System.currentTimeMillis()
+                parkingTracker.onDisconnected(
+                    lastAccepted = lastAcceptedLocation?.toLocationPoint(),
+                    lastRaw = lastLocation?.toLocationPoint(),
+                    nowMs = now
+                )
+                if (parkingTracker.capturedLocation == null) {
+                    try {
+                        fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
+                            if (loc != null) {
+                                parkingTracker.onFallbackLocationDuringGrace(loc.toLocationPoint())
+                            }
+                        }
+                    } catch (e: Exception) {}
+                }
+                updateOngoingNotification("Bike disconnected — confirming parking in 60s...")
                 startGracePeriodTimer()
             } else if (!_isRideActive.value) {
                 stopLocationUpdates()
@@ -179,9 +206,9 @@ class RideService : Service() {
     private fun startGracePeriodTimer() {
         graceJob?.cancel()
         graceJob = serviceScope.launch {
-            val graceDurationMs = 120000L
+            val graceDurationMs = parkingTracker.graceDurationMs
             while (isActive) {
-                val discTime = disconnectionTime ?: break
+                val discTime = parkingTracker.disconnectedAtMs ?: break
                 val elapsed = System.currentTimeMillis() - discTime
                 val remaining = maxOf(0L, (graceDurationMs - elapsed) / 1000L).toInt()
                 _graceCountdown.value = remaining
@@ -199,6 +226,7 @@ class RideService : Service() {
         if (!_isRideActive.compareAndSet(false, true)) return // atomic: two triggers can't both start
         startLocationUpdates()
         rideTracker.reset()
+        parkingTracker.reset()
         lastAcceptedLocation = null
         rideStartTime = System.currentTimeMillis()
         startedByManualOrAuto = startedBy
@@ -230,7 +258,11 @@ class RideService : Service() {
         _graceCountdown.value = null
 
         val endTime = System.currentTimeMillis()
-        val parkLoc = lastAcceptedLocation ?: lastLocation
+        val (parkPoint, parkedAtMs) = parkingTracker.consumeParkingSnapshot(
+            fallbackAccepted = lastAcceptedLocation?.toLocationPoint(),
+            fallbackRaw = lastLocation?.toLocationPoint(),
+            nowMs = endTime
+        )
         if (!_isBikeConnected.value) stopLocationUpdates()
         val dist = rideTracker.distanceMeters
         val moving = rideTracker.movingSeconds
@@ -241,11 +273,23 @@ class RideService : Service() {
                 if (dist < 100.0 && moving < 60L) {
                     repository.deleteRide(rId)
                 } else {
-                    if (parkLoc != null) saveParkingSpot(parkLoc)
+                    if (parkPoint != null) {
+                        repository.insertPoint(
+                            RidePointEntity(
+                                rideId = rId,
+                                time = parkedAtMs,
+                                lat = parkPoint.lat,
+                                lon = parkPoint.lon,
+                                speedKmh = parkPoint.speedKmh,
+                                accuracy = parkPoint.accuracy
+                            )
+                        )
+                        saveParkingSpot(parkPoint, parkedAtMs)
+                    }
                     val ride = repository.getRideById(rId)
                     if (ride != null) {
                         val updated = ride.copy(
-                            endTime = endTime,
+                            endTime = parkedAtMs,
                             distanceMeters = dist,
                             movingSeconds = moving,
                             stoppedSeconds = rideTracker.stoppedSeconds,
@@ -262,19 +306,19 @@ class RideService : Service() {
     }
 
     /** Saves where the ride ended and posts a "tap to navigate" notification. */
-    private suspend fun saveParkingSpot(loc: Location) {
+    private suspend fun saveParkingSpot(loc: LocationPoint, parkedAtMs: Long) {
         var address: String? = null
         try {
             if (Geocoder.isPresent()) {
                 @Suppress("DEPRECATION")
-                address = Geocoder(this).getFromLocation(loc.latitude, loc.longitude, 1)
+                address = Geocoder(this).getFromLocation(loc.lat, loc.lon, 1)
                     ?.firstOrNull()?.getAddressLine(0)
             }
         } catch (e: Exception) { /* offline: fall back to coordinates */ }
 
         repository.insertParkingSpot(
             ParkingSpot(
-                lat = loc.latitude, lon = loc.longitude, timestamp = System.currentTimeMillis(),
+                lat = loc.lat, lon = loc.lon, timestamp = parkedAtMs,
                 accuracy = loc.accuracy, address = address, note = null
             )
         )
@@ -289,8 +333,8 @@ class RideService : Service() {
                 NotificationChannel("parking_channel", "Parked bike", NotificationManager.IMPORTANCE_DEFAULT)
             )
         }
-        val where = address ?: "%.5f, %.5f".format(loc.latitude, loc.longitude)
-        val nav = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${loc.latitude},${loc.longitude}?q=${loc.latitude},${loc.longitude}(Bike Parking)"))
+        val where = address ?: "%.5f, %.5f".format(loc.lat, loc.lon)
+        val nav = Intent(Intent.ACTION_VIEW, Uri.parse("geo:${loc.lat},${loc.lon}?q=${loc.lat},${loc.lon}(Bike Parking)"))
         val pi = PendingIntent.getActivity(this, 2, nav, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         manager.notify(
             3001,
@@ -331,20 +375,22 @@ class RideService : Service() {
         pointSampleJob?.cancel()
         pointSampleJob = serviceScope.launch {
             while (isActive && _isRideActive.value) {
-                delay(5000L)
-                val loc = lastLocation
-                val rId = currentRideId
-                if (loc != null && rId != null) {
-                    val point = RidePointEntity(
-                        rideId = rId,
-                        time = System.currentTimeMillis(),
-                        lat = loc.latitude,
-                        lon = loc.longitude,
-                        speedKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
-                        accuracy = loc.accuracy
-                    )
-                    repository.insertPoint(point)
+                if (!parkingTracker.isPendingDisconnect) {
+                    val loc = lastAcceptedLocation ?: lastLocation
+                    val rId = currentRideId
+                    if (loc != null && rId != null && loc.accuracy <= 25f) {
+                        val point = RidePointEntity(
+                            rideId = rId,
+                            time = System.currentTimeMillis(),
+                            lat = loc.latitude,
+                            lon = loc.longitude,
+                            speedKmh = if (loc.hasSpeed()) loc.speed * 3.6f else 0f,
+                            accuracy = loc.accuracy
+                        )
+                        repository.insertPoint(point)
+                    }
                 }
+                delay(5000L)
             }
         }
     }

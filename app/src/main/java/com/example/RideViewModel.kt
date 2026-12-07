@@ -9,6 +9,7 @@ import android.os.IBinder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.RideEntity
+import com.example.data.RidePointEntity
 import com.example.data.RideRepository
 import com.example.service.RideService
 import kotlinx.coroutines.flow.*
@@ -127,6 +128,10 @@ class RideViewModel(application: Application) : AndroidViewModel(application) {
 
     suspend fun getRideById(id: Long): RideEntity? {
         return repository.getRideById(id)
+    }
+
+    suspend fun getPointsForRide(rideId: Long): List<RidePointEntity> {
+        return repository.getPointsForRide(rideId)
     }
 
     override fun onCleared() {

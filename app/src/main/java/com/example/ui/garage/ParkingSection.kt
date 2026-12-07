@@ -2,11 +2,14 @@ package com.example.ui.garage
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.ParkingSpot
+import com.example.ui.theme.*
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -38,9 +42,9 @@ fun ParkingSection(
                 val dateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault())
                 val timeStr = dateFormat.format(Date(latestSpot.timestamp))
 
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                BikeInstrumentCard(
+                    containerColor = GunmetalSurface,
+                    borderColor = IndicatorAmber.copy(alpha = 0.65f)
                 ) {
                     Column(
                         modifier = Modifier
@@ -48,32 +52,83 @@ fun ParkingSection(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(text = "Parked Bike Location", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Text(text = "Parked at: $timeStr", style = MaterialTheme.typography.bodyMedium)
-                        Text(text = latestSpot.address ?: "Lat: %.4f, Lon: %.4f".format(latestSpot.lat, latestSpot.lon), style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = IndicatorAmber
+                                )
+                                Text(
+                                    text = "PARKED BIKE BEACON",
+                                    fontWeight = FontWeight.ExtraBold,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = WarmIvory
+                                )
+                            }
+                            BikeTelltalePill(
+                                label = "ACTIVE",
+                                dotColor = IndicatorAmber,
+                                containerColor = AsphaltSurface
+                            )
+                        }
+                        HorizontalDivider(color = ChromeBorder)
+                        Text(
+                            text = "Parked at: $timeStr",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ChromeSilver
+                        )
+                        Text(
+                            text = latestSpot.address ?: "Lat: %.5f, Lon: %.5f".format(latestSpot.lat, latestSpot.lon),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = WarmIvory
+                        )
                         if (!latestSpot.note.isNullOrBlank()) {
-                            Text(text = "Note: ${latestSpot.note}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "Note: ${latestSpot.note}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MutedSteel
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                val uri = Uri.parse("geo:${latestSpot.lat},${latestSpot.lon}?q=${latestSpot.lat},${latestSpot.lon}(Bike Parking)")
-                                val intent = Intent(Intent.ACTION_VIEW, uri)
-                                try {
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    val fallback = Uri.parse("https://maps.google.com/?q=${latestSpot.lat},${latestSpot.lon}")
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, fallback))
-                                }
-                            }) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    val uri = Uri.parse("geo:${latestSpot.lat},${latestSpot.lon}?q=${latestSpot.lat},${latestSpot.lon}(Bike Parking)")
+                                    val intent = Intent(Intent.ACTION_VIEW, uri)
+                                    try {
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        val fallback = Uri.parse("https://maps.google.com/?q=${latestSpot.lat},${latestSpot.lon}")
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, fallback))
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HondaCrimson,
+                                    contentColor = WarmIvory
+                                ),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
                                 Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Navigate")
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Navigate", fontWeight = FontWeight.Bold)
                             }
 
-                            OutlinedButton(onClick = { onDeleteSpot(latestSpot.id) }) {
-                                Text("Clear")
+                            OutlinedButton(
+                                onClick = { onDeleteSpot(latestSpot.id) },
+                                border = BorderStroke(1.dp, ChromeBorder),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Clear", color = ChromeSilver)
                             }
                         }
                     }
@@ -82,12 +137,24 @@ fun ParkingSection(
         }
 
         item {
-            Text(text = "Previous Parking Spots", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "PREVIOUS PARKING SPOTS",
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+                color = MutedSteel
+            )
         }
 
         if (parkingSpots.isEmpty()) {
             item {
-                Text(text = "No saved parking spots.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
+                BikeInstrumentCard(containerColor = AsphaltSurface) {
+                    Text(
+                        text = "No saved parking spots yet. Your bike's parking spot is saved automatically when you turn off the bike.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MutedSteel,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
             }
         } else {
             items(parkingSpots, key = { it.id }) { spot ->
@@ -100,20 +167,29 @@ fun ParkingSection(
 @Composable
 fun ParkingSpotCard(spot: ParkingSpot, onDelete: () -> Unit) {
     val dateFormat = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault())
-    Card(modifier = Modifier.fillMaxWidth()) {
+    BikeInstrumentCard(containerColor = AsphaltSurface) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = dateFormat.format(Date(spot.timestamp)), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                Text(text = spot.address ?: "Lat: %.4f, Lon: %.4f".format(spot.lat, spot.lon), style = MaterialTheme.typography.bodySmall)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = dateFormat.format(Date(spot.timestamp)),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = WarmIvory
+                )
+                Text(
+                    text = spot.address ?: "Lat: %.5f, Lon: %.5f".format(spot.lat, spot.lon),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedSteel
+                )
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CrimsonBright)
             }
         }
     }

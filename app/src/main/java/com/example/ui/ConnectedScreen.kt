@@ -7,11 +7,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -28,6 +30,7 @@ import com.example.ble.BikeInfo
 import com.example.ble.ConnectionState
 import com.example.ble.LogEntry
 import com.example.ble.Uuids
+import com.example.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,51 +52,74 @@ fun ConnectedScreen(
     }
 
     Scaffold(
+        containerColor = ObsidianBlack,
         topBar = {
-            TopAppBar(
-                title = { Text(device.name ?: "Honda Meter") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    when (connectionState) {
-                        ConnectionState.CONNECTED, ConnectionState.READING -> {
-                            IconButton(onClick = { viewModel.disconnect() }) {
-                                Icon(Icons.Default.Close, contentDescription = "Disconnect")
-                            }
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = AsphaltSurface,
+                        titleContentColor = WarmIvory,
+                        navigationIconContentColor = WarmIvory,
+                        actionIconContentColor = IndicatorAmber
+                    ),
+                    title = { Text(device.name ?: "Honda Meter", fontWeight = FontWeight.Bold) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.Default.ArrowBack, contentDescription = "Back")
                         }
-                        ConnectionState.DISCONNECTED, ConnectionState.ERROR -> {
-                            IconButton(onClick = { viewModel.reconnect() }) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Connect")
+                    },
+                    actions = {
+                        when (connectionState) {
+                            ConnectionState.CONNECTED, ConnectionState.READING -> {
+                                IconButton(onClick = { viewModel.disconnect() }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Disconnect", tint = CrimsonBright)
+                                }
                             }
+                            ConnectionState.DISCONNECTED, ConnectionState.ERROR -> {
+                                IconButton(onClick = { viewModel.reconnect() }) {
+                                    Icon(Icons.Default.Refresh, contentDescription = "Connect", tint = IndicatorAmber)
+                                }
+                            }
+                            else -> {}
                         }
-                        else -> {}
                     }
-                }
-            )
+                )
+                HorizontalDivider(color = ChromeBorder)
+            }
         },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.Info, contentDescription = null) },
-                    label = { Text("Status") },
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 }
-                )
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.List, contentDescription = null) },
-                    label = { Text("GATT (${services.size})") },
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 }
-                )
-                NavigationBarItem(
-                    icon = { Icon(Icons.Default.History, contentDescription = null) },
-                    label = { Text("Log (${logs.size})") },
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 }
-                )
+            Column {
+                HorizontalDivider(color = ChromeBorder)
+                NavigationBar(containerColor = AsphaltSurface, tonalElevation = 0.dp) {
+                    val navColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = WarmIvory,
+                        selectedTextColor = IndicatorAmber,
+                        indicatorColor = CrimsonContainer,
+                        unselectedIconColor = MutedSteel,
+                        unselectedTextColor = MutedSteel
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.Info, contentDescription = null) },
+                        label = { Text("Status") },
+                        selected = selectedTab == 0,
+                        colors = navColors,
+                        onClick = { selectedTab = 0 }
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.List, contentDescription = null) },
+                        label = { Text("GATT (${services.size})") },
+                        selected = selectedTab == 1,
+                        colors = navColors,
+                        onClick = { selectedTab = 1 }
+                    )
+                    NavigationBarItem(
+                        icon = { Icon(Icons.Default.History, contentDescription = null) },
+                        label = { Text("Log (${logs.size})") },
+                        selected = selectedTab == 2,
+                        colors = navColors,
+                        onClick = { selectedTab = 2 }
+                    )
+                }
             }
         }
     ) { innerPadding ->
@@ -129,49 +155,63 @@ fun StatusTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            // State & Connection Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-            ) {
+            BikeInstrumentCard(containerColor = GunmetalSurface) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "Connection Status", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Badge(
-                            containerColor = when (connectionState) {
-                                ConnectionState.CONNECTED -> MaterialTheme.colorScheme.primary
-                                ConnectionState.READING, ConnectionState.DISCOVERING, ConnectionState.CONNECTING, ConnectionState.BONDING -> MaterialTheme.colorScheme.tertiary
-                                ConnectionState.ERROR -> MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.outline
-                            }
-                        ) {
-                            Text(text = connectionState.name, color = MaterialTheme.colorScheme.onPrimary)
+                        Text(
+                            text = "CONNECTION STATUS",
+                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = WarmIvory
+                        )
+                        val stateColor = when (connectionState) {
+                            ConnectionState.CONNECTED -> GaugeGreen
+                            ConnectionState.READING, ConnectionState.DISCOVERING, ConnectionState.CONNECTING, ConnectionState.BONDING -> IndicatorAmber
+                            ConnectionState.ERROR -> CrimsonBright
+                            else -> MutedSteel
                         }
+                        BikeTelltalePill(
+                            label = connectionState.name,
+                            dotColor = stateColor,
+                            containerColor = AsphaltSurface
+                        )
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(text = "Device: ${device.name ?: "Unknown"} (${device.address})", style = MaterialTheme.typography.bodyMedium)
-                    Text(text = "Bond State: $bondStr", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(text = "Device: ${device.name ?: "Unknown"} (${device.address})", style = MaterialTheme.typography.bodyMedium, color = ChromeSilver)
+                    Text(text = "Bond State: $bondStr", style = MaterialTheme.typography.bodyMedium, color = ChromeSilver)
                     if (rssi != 0) {
-                        Text(text = "RSSI: $rssi dBm", style = MaterialTheme.typography.bodyMedium)
+                        Text(text = "RSSI: $rssi dBm", style = MaterialTheme.typography.bodyMedium, color = IndicatorAmber)
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (connectionState == ConnectionState.CONNECTED || connectionState == ConnectionState.READING) {
-                            Button(onClick = { viewModel.reread() }) {
-                                Text("Re-read Values")
+                            Button(
+                                onClick = { viewModel.reread() },
+                                colors = ButtonDefaults.buttonColors(containerColor = HondaCrimson),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Re-read Values", fontWeight = FontWeight.Bold)
                             }
-                            OutlinedButton(onClick = { viewModel.disconnect() }) {
-                                Text("Disconnect")
+                            OutlinedButton(
+                                onClick = { viewModel.disconnect() },
+                                border = BorderStroke(1.dp, ChromeBorder),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Disconnect", color = ChromeSilver)
                             }
                         } else if (connectionState == ConnectionState.DISCONNECTED || connectionState == ConnectionState.ERROR) {
-                            Button(onClick = { viewModel.reconnect() }) {
-                                Text("Connect")
+                            Button(
+                                onClick = { viewModel.reconnect() },
+                                colors = ButtonDefaults.buttonColors(containerColor = HondaCrimson),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Connect", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -180,13 +220,15 @@ fun StatusTab(
         }
 
         item {
-            // Bike Info Card
-            Card(
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            BikeInstrumentCard(containerColor = AsphaltSurface) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = "Bike & Meter Telemetry", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                    Divider()
+                    Text(
+                        text = "BIKE & METER TELEMETRY",
+                        fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = WarmIvory
+                    )
+                    HorizontalDivider(color = ChromeBorder)
 
                     InfoRow("Model", bikeInfo.modelDescription)
                     InfoRow("Vehicle Type", bikeInfo.vehicleTypeDescription)
@@ -229,8 +271,8 @@ fun InfoRow(label: String, value: String) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.outline)
-        Text(text = value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MutedSteel)
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = WarmIvory)
     }
 }
 

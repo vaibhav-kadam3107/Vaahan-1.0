@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Refresh
@@ -25,10 +26,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.ScanViewModel.ScanViewModel
+import com.example.ScanViewModel
 import com.example.ble.ScannedDevice
 import com.example.ble.Uuids
 import com.example.ble.toHex
+import com.example.ui.theme.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,17 +82,11 @@ fun ScanScreen(
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        Text(
-            text = "CB350 Link - Bike Scanner",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
+        RacingStripeHeader(
+            title = "CB350RS BIKE LINK",
+            subtitle = "Tap a Honda Meter card to pair & read GATT"
         )
-        Text(
-            text = "Tap a Honda Meter card to connect and read GATT services",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -110,23 +106,25 @@ fun ScanScreen(
                         viewModel.toggleScan()
                     }
                 },
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isScanning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    containerColor = if (isScanning) HondaCrimson else ElevatedChrome,
+                    contentColor = WarmIvory
                 )
             ) {
                 Icon(
                     imageVector = if (isScanning) Icons.Default.Refresh else Icons.Default.Bluetooth,
                     contentDescription = null,
+                    tint = if (isScanning) WarmIvory else IndicatorAmber,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(text = if (isScanning) "Stop Scan" else "Start Scan")
+                Text(text = if (isScanning) "Stop Scan" else "Start Scan", fontWeight = FontWeight.Bold)
             }
 
-            Text(
-                text = "${devices.size} devices found",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold
+            BikeTelltalePill(
+                label = "${devices.size} FOUND",
+                dotColor = if (isScanning) IndicatorAmber else MutedSteel
             )
         }
 
@@ -178,7 +176,7 @@ fun ScanScreen(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
-        Divider()
+        HorizontalDivider()
         Spacer(modifier = Modifier.height(12.dp))
 
         if (devices.isEmpty()) {
@@ -214,46 +212,51 @@ fun DeviceCard(device: ScannedDevice, onClick: () -> Unit) {
     val isHondaMeter = (device.name?.startsWith("HONDA BTU", ignoreCase = true) == true) ||
             device.serviceUuids.any { it.equals(Uuids.SERVICE_VEHICLE_INFO.toString(), ignoreCase = true) }
 
-    Card(
+    BikeInstrumentCard(
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
         enabled = isHondaMeter, // never bond/connect to random nearby devices
-        colors = CardDefaults.cardColors(
-            containerColor = if (isHondaMeter || device.isLikelyBike)
-                MaterialTheme.colorScheme.primaryContainer
-            else
-                MaterialTheme.colorScheme.surfaceVariant
-        )
+        containerColor = if (isHondaMeter || device.isLikelyBike) GunmetalSurface else AsphaltSurface,
+        borderColor = when {
+            isHondaMeter -> IndicatorAmber.copy(alpha = 0.7f)
+            device.isLikelyBike -> HondaCrimson.copy(alpha = 0.5f)
+            else -> ChromeBorder
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp)
+                .padding(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = device.name?.takeIf { it.isNotBlank() } ?: "(no name)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (isHondaMeter || device.isLikelyBike) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (isHondaMeter || device.isLikelyBike) WarmIvory else ChromeSilver
                 )
                 if (isHondaMeter) {
-                    Badge(containerColor = MaterialTheme.colorScheme.primary) {
-                        Text(text = "HONDA METER", color = MaterialTheme.colorScheme.onPrimary)
-                    }
+                    BikeTelltalePill(
+                        label = "HONDA METER",
+                        dotColor = GaugeGreen,
+                        containerColor = AsphaltSurface
+                    )
                 } else if (device.isLikelyBike) {
-                    Badge(containerColor = MaterialTheme.colorScheme.secondary) {
-                        Text(text = "Likely Bike", color = MaterialTheme.colorScheme.onSecondary)
-                    }
+                    BikeTelltalePill(
+                        label = "LIKELY BIKE",
+                        dotColor = IndicatorAmber,
+                        containerColor = AsphaltSurface
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(4.dp))
-            Text(text = "MAC: ${device.mac}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-            Text(text = "RSSI: ${device.rssi} dBm | Connectable: ${device.isConnectable}", style = MaterialTheme.typography.bodySmall)
+            Text(text = "MAC: ${device.mac}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = ChromeSilver)
+            Text(text = "RSSI: ${device.rssi} dBm | Connectable: ${device.isConnectable}", style = MaterialTheme.typography.bodySmall, color = MutedSteel)
 
             if (device.serviceUuids.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(4.dp))
